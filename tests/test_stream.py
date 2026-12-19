@@ -183,6 +183,8 @@ def test_default_rate_keeps_latest_and_skips_duplicates_until_keepalive(monkeypa
             s.picture(b"newest")
         elif now == 100.5:
             s.picture(b"newest")
+        elif now == 100.7:
+            s.picture(b"newest")
         elif now == 146:
             s._stop.set()
 
@@ -193,12 +195,40 @@ def test_default_rate_keeps_latest_and_skips_duplicates_until_keepalive(monkeypa
     async def close():
         pass
 
-    ticks = iter((100.2, 100.3, 100.34, 100.5, 100.7, 145.35, 146))
+    ticks = iter((100.2, 100.3, 100.34, 100.5, 100.56, 100.7, 101.0, 145.57, 146))
     monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=lambda: now, monotonic_ns=lambda: int(now * 1e9)))
     monkeypatch.setattr(S, "asyncio", SimpleNamespace(sleep=sleep))
     s.picture(b"first")
     asyncio.run(s._send(SimpleNamespace(send=send, close=close)))
-    assert sent == [(100.0, b"first"), (100.34, b"newest"), (145.35, b"newest")]
+    assert sent == [(100.0, b"first"), (100.56, b"newest"), (145.57, b"newest")]
+
+
+def test_sustained_changes_use_one_frame_per_second_even_at_max_rate(monkeypatch):
+    now = 100.0
+    s = S.GazeStream("k", (100, 100), frame_rate=5)
+    sent = []
+
+    async def sleep(_):
+        nonlocal now
+        now, i = next(ticks)
+        if i < 0:
+            s._stop.set()
+        elif i % 10 == 0:
+            s.picture(bytes([i]))
+
+    async def send(message):
+        if isinstance(message, bytes):
+            sent.append((now, message))
+
+    async def close():
+        pass
+
+    ticks = iter([(100 + i / 50, i) for i in range(1, 110)] + [(102.2, -1)])
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=lambda: now, monotonic_ns=lambda: int(now * 1e9)))
+    monkeypatch.setattr(S, "asyncio", SimpleNamespace(sleep=sleep))
+    s.picture(bytes([0]))
+    asyncio.run(s._send(SimpleNamespace(send=send, close=close)))
+    assert sent == [(100.0, bytes([0])), (101.0, bytes([50])), (102.0, bytes([100]))]
 
 
 def test_refused_key_stops_for_good():

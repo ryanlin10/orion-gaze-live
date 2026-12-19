@@ -42,6 +42,8 @@ STATES = {
 }
 DEFAULT_FRAME_RATE = 3
 MAX_FRAME_RATE = 5
+MOTION_INTERVAL_S = 1.0
+FRAME_QUIET_S = 0.25    # longer than the 200 ms capture interval
 KEEPALIVE_S = 45        # the API ends a stream after 2 minutes with nothing received
 PING_EVERY_S = 5        # pongs carry the server's clock, for the lag shown
 SEND_EVERY_S = 0.02
@@ -119,6 +121,7 @@ class GazeStream:
         self._events: list[dict] = []
         self._picture: bytes | None = None     # newest picture not sent yet
         self._latest: bytes | None = None      # newest picture of all: a new connection starts with it
+        self._picture_changed_at = 0.0
         self._taking = False                   # input is kept only while a GPU has the stream
         self._stop, self._done = threading.Event(), threading.Event()
         self._recv: deque[tuple[float, float | None]] = deque(maxlen=256)
@@ -144,7 +147,10 @@ class GazeStream:
 
     def picture(self, jpeg: bytes):
         with self._lock:
+            if jpeg == self._latest:
+                return
             self._picture = self._latest = jpeg
+            self._picture_changed_at = time.monotonic()
 
     def _event(self, e: dict):
         with self._lock:
@@ -328,7 +334,11 @@ class GazeStream:
             now = time.monotonic()
             with self._lock:
                 picture = None
-                if self._picture is not None and now - last_picture >= self._picture_interval:
+                elapsed = now - last_picture
+                quiet = now - self._picture_changed_at >= FRAME_QUIET_S
+                if self._picture is not None and (
+                    elapsed >= MOTION_INTERVAL_S or (quiet and elapsed >= self._picture_interval)
+                ):
                     picture, self._picture = self._picture, None
             if picture == sent_picture:
                 picture = None

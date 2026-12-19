@@ -105,8 +105,9 @@ stream.close()                  # ends the stream, so it stops counting toward y
 ```
 
 Set `frame_rate` on `GazeStream` to change the upload cap. This is separate from `rate`, which requests the number of maps
-per second. The API reads roughly one new picture a second when the screen keeps changing; sending more often gives it
-a newer picture to work with, not more picture encodes. The wire protocol is in the
+per second. If new pictures keep arriving less than 250 ms apart, the client sends the latest about once per second
+to match the API's encoding pace. When changes settle, a pending picture can be sent earlier, up to the upload cap.
+The wire protocol is in the
 [API reference](https://app.paradigmmachines.ai/docs/gaze-api), under Real time.
 
 ## What leaves your Mac
