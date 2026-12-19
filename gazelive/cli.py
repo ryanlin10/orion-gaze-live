@@ -12,7 +12,7 @@ import time
 
 from . import __version__
 from .config import ENV_VAR, KEYS_PAGE, key_file, load_key, save_key, verify_key
-from .stream import GRIDS, MODELS, GazeStream
+from .stream import DEFAULT_FRAME_RATE, GRIDS, MAX_FRAME_RATE, MODELS, GazeStream
 
 log = logging.getLogger("gazelive")
 
@@ -36,11 +36,12 @@ def ask_for_key() -> str | None:
     return key
 
 
-def check(key: str, seconds: float, model: str, rate: int, grid: str) -> int:
+def check(key: str, seconds: float, model: str, rate: int, grid: str, *, frame_rate: int = DEFAULT_FRAME_RATE) -> int:
     """Stream a synthetic screen and a circling pointer: proves the key and the connection, needs no permissions."""
     from .capture import FakeScreen, ScreenFeed
     W, H = 1440.0, 900.0
-    stream = GazeStream(key, (W, H), model=model, rate=rate, grid=grid, recorded=("pointer",)).start()
+    stream = GazeStream(key, (W, H), model=model, rate=rate, grid=grid, recorded=("pointer",),
+                        frame_rate=frame_rate).start()
     stop = threading.Event()
 
     def pointer():
@@ -91,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", choices=MODELS, default="gaze-live",
                     help="gaze-live reads only the past, as a realtime model must (default); gaze-base is the backfill model")
     ap.add_argument("--rate", type=int, default=10, metavar="N", help="maps a second, 1 to 20 (default 10)")
+    ap.add_argument("--frame-rate", type=int, default=DEFAULT_FRAME_RATE, metavar="N",
+                    help=f"maximum screen pictures sent per second, 1 to {MAX_FRAME_RATE} (default {DEFAULT_FRAME_RATE})")
     ap.add_argument("--grid", choices=GRIDS, default="64x40", help="map resolution (default 64x40)")
     ap.add_argument("--print", dest="echo", action="store_true",
                     help="also print every gaze point to stdout as a JSON line: t, x, y, on_screen")
@@ -102,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if not 1 <= a.rate <= 20:
         ap.error("--rate is 1 to 20")
+    if not 1 <= a.frame_rate <= MAX_FRAME_RATE:
+        ap.error(f"--frame-rate is 1 to {MAX_FRAME_RATE}")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S", stream=sys.stderr)
 
     if a.set_key:
@@ -115,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         if not key:
             return 1
     if a.check is not None:
-        return check(key, a.check, a.model, a.rate, a.grid)
+        return check(key, a.check, a.model, a.rate, a.grid, frame_rate=a.frame_rate)
     if sys.platform != "darwin":
         print("The heatmap app runs on macOS only; --check works anywhere.", file=sys.stderr)
         return 1
@@ -124,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     from .app import run
     log.info("Gaze Live %s: the ○ Gaze menu-bar item stops, starts and quits. Ctrl-C quits.", __version__)
-    run(key, model=a.model, rate=a.rate, grid=a.grid, echo=a.echo)
+    run(key, model=a.model, rate=a.rate, grid=a.grid, echo=a.echo, frame_rate=a.frame_rate)
     return 0
 
 

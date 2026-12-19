@@ -40,7 +40,8 @@ STATES = {
     "live": "Loading the model",
     "waiting_for_picture": "Waiting for the first screen picture",
 }
-PICTURE_EVERY_S = 1.0   # the API reads about one new picture a second, always the newest: sending more only costs upload
+DEFAULT_FRAME_RATE = 3
+MAX_FRAME_RATE = 5
 KEEPALIVE_S = 45        # the API ends a stream after 2 minutes with nothing received
 PING_EVERY_S = 5        # pongs carry the server's clock, for the lag shown
 SEND_EVERY_S = 0.02
@@ -89,7 +90,8 @@ def _now_ms() -> float:
 
 class GazeStream:
     def __init__(self, key: str, screen: tuple[float, float], model: str = "gaze-live", rate: int = 10,
-                 grid: str = "64x40", recorded: tuple[str, ...] = ("pointer",), url: str = API_URL):
+                 grid: str = "64x40", recorded: tuple[str, ...] = ("pointer",), url: str = API_URL, *,
+                 frame_rate: int = DEFAULT_FRAME_RATE):
         if not key:
             raise ValueError("an API key is needed")
         if model not in MODELS:
@@ -98,7 +100,10 @@ class GazeStream:
             raise ValueError(f"grid must be one of {', '.join(GRIDS)}")
         if not 1 <= int(rate) <= 20:
             raise ValueError("rate is 1 to 20 maps a second")
+        if not isinstance(frame_rate, int) or not 1 <= frame_rate <= MAX_FRAME_RATE:
+            raise ValueError(f"frame_rate is 1 to {MAX_FRAME_RATE} pictures a second")
         self._api_key, self.model, self.rate, self.grid = key, model, int(rate), grid
+        self._picture_interval = 1 / frame_rate
         self.cols, self.rows = GRIDS[grid]
         self.screen = (round(screen[0]), round(screen[1]))
         self.recorded = [k for k in ("pointer", "keys", "scroll") if k in recorded]
@@ -317,17 +322,22 @@ class GazeStream:
                 last_ping = now
             with self._lock:
                 events, self._events = self._events, []
-                picture = None
-                if self._picture is not None and now - last_picture >= PICTURE_EVERY_S:
-                    picture, self._picture = self._picture, None
             if events:
                 await ws.send(json.dumps({"type": "events", "events": events}))
-                last_sent = now
+                last_sent = time.monotonic()
+            now = time.monotonic()
+            with self._lock:
+                picture = None
+                if self._picture is not None and now - last_picture >= self._picture_interval:
+                    picture, self._picture = self._picture, None
+            if picture == sent_picture:
+                picture = None
             if picture is None and sent_picture is not None and now - last_sent >= KEEPALIVE_S:
                 picture = sent_picture         # the same picture again: no screen change, but the stream stays open
             if picture is not None:
                 await ws.send(picture)         # binary JPEG, timed by the API when it arrives
-                sent_picture, last_picture, last_sent = picture, now, now
+                sent_picture = picture
+                last_picture = last_sent = time.monotonic()
             await asyncio.sleep(SEND_EVERY_S)
 
 

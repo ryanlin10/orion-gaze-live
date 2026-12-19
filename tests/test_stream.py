@@ -4,11 +4,12 @@ import json
 import threading
 import time
 from http import HTTPStatus
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from gazelive import stream as S
+from gazelive import cli, stream as S
 
 
 def wait_for(cond, timeout=5.0):
@@ -113,6 +114,18 @@ def test_options_are_checked():
         S.GazeStream("k", (100, 100), rate=50)
     with pytest.raises(ValueError):
         S.GazeStream("", (100, 100))
+    for frame_rate in (0, 6, 2.5):
+        with pytest.raises(ValueError, match="frame_rate"):
+            S.GazeStream("k", (100, 100), frame_rate=frame_rate)
+
+
+def test_cli_passes_frame_rate_to_check(monkeypatch):
+    monkeypatch.setattr(cli, "load_key", lambda: "k")
+    rates = []
+    monkeypatch.setattr(cli, "check", lambda *args, frame_rate: rates.append(frame_rate) or 0)
+    assert cli.main(["--check"]) == 0
+    assert cli.main(["--check", "--frame-rate", "1"]) == 0
+    assert rates == [3, 1]
 
 
 def test_stream_end_to_end():
@@ -145,7 +158,7 @@ def test_stream_end_to_end():
 
 def test_pictures_at_most_one_a_second():
     relay = Relay(gpu_after=0)
-    s = S.GazeStream("k", (100, 100), url=relay.url).start()
+    s = S.GazeStream("k", (100, 100), url=relay.url, frame_rate=1).start()
     t_end = time.monotonic() + 2.5
     i = 0
     while time.monotonic() < t_end:
@@ -154,6 +167,38 @@ def test_pictures_at_most_one_a_second():
         time.sleep(0.05)
     s.close()
     assert 2 <= len(relay.pictures()) <= 3
+
+
+def test_default_rate_keeps_latest_and_skips_duplicates_until_keepalive(monkeypatch):
+    now = 100.0
+    s = S.GazeStream("k", (100, 100))
+    sent = []
+
+    async def sleep(_):
+        nonlocal now
+        now = next(ticks)
+        if now == 100.2:
+            s.picture(b"older")
+        elif now == 100.3:
+            s.picture(b"newest")
+        elif now == 100.5:
+            s.picture(b"newest")
+        elif now == 146:
+            s._stop.set()
+
+    async def send(message):
+        if isinstance(message, bytes):
+            sent.append((now, message))
+
+    async def close():
+        pass
+
+    ticks = iter((100.2, 100.3, 100.34, 100.5, 100.7, 145.35, 146))
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=lambda: now, monotonic_ns=lambda: int(now * 1e9)))
+    monkeypatch.setattr(S, "asyncio", SimpleNamespace(sleep=sleep))
+    s.picture(b"first")
+    asyncio.run(s._send(SimpleNamespace(send=send, close=close)))
+    assert sent == [(100.0, b"first"), (100.34, b"newest"), (145.35, b"newest")]
 
 
 def test_refused_key_stops_for_good():

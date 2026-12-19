@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from .capture import InputTap, ScreenFeed, display_size
 from .heatmap import Heatmap
-from .stream import MODELS, Gaze, GazeStream
+from .stream import DEFAULT_FRAME_RATE, MODELS, Gaze, GazeStream
 
 log = logging.getLogger("gazelive")
 
@@ -25,7 +25,8 @@ def print_gaze(g: Gaze):
     print(json.dumps({"t": g.t, "x": g.x, "y": g.y, "on_screen": round(g.on_screen, 4)}), flush=True)
 
 
-def build(key: str, model: str = "gaze-live", rate: int = 10, grid: str = "64x40", echo: bool = False):
+def build(key: str, model: str = "gaze-live", rate: int = 10, grid: str = "64x40", echo: bool = False, *,
+          frame_rate: int = DEFAULT_FRAME_RATE):
     """Make the overlay, the menu-bar item, the input tap and the screen feed; nothing streams until ctl.start()."""
     import AppKit
     import objc
@@ -99,7 +100,8 @@ def build(key: str, model: str = "gaze-live", rate: int = 10, grid: str = "64x40
         @objc.python_method
         def start(self):
             self.stop()
-            s = GazeStream(key, display_size(), model=self.model, rate=rate, grid=grid, recorded=tap.recorded)
+            s = GazeStream(key, display_size(), model=self.model, rate=rate, grid=grid, recorded=tap.recorded,
+                           frame_rate=frame_rate)
             if echo:
                 s.on_gaze = print_gaze
             self.stream = s.start()
@@ -253,9 +255,10 @@ def build(key: str, model: str = "gaze-live", rate: int = 10, grid: str = "64x40
     return SimpleNamespace(app=app, ctl=ctl, win=win, view=view, bar=bar, feed=feed, tap=tap)
 
 
-def run(key: str, model: str = "gaze-live", rate: int = 10, grid: str = "64x40", echo: bool = False):
+def run(key: str, model: str = "gaze-live", rate: int = 10, grid: str = "64x40", echo: bool = False, *,
+        frame_rate: int = DEFAULT_FRAME_RATE):
     """Start streaming and run until Quit or Ctrl-C."""
-    ui = build(key, model=model, rate=rate, grid=grid, echo=echo)
+    ui = build(key, model=model, rate=rate, grid=grid, echo=echo, frame_rate=frame_rate)
     for sig in (signal.SIGINT, signal.SIGTERM):   # Ctrl-C in the terminal ends the stream cleanly
         signal.signal(sig, lambda *_: ui.ctl.quit_(None))
     ui.ctl.start()

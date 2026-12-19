@@ -75,6 +75,7 @@ faint, spread-out one is a guess (as it often is when the pointer is still and t
 | --- | --- |
 | `--model gaze-base` | Use the backfill model instead of `gaze-live`, the realtime one (the default). |
 | `--rate N` | Maps a second, 1 to 20. Default 10. |
+| `--frame-rate N` | At most N screen pictures uploaded per second, 1 to 5. Default 3. Use 1 to reduce upload traffic. |
 | `--grid 32x20` | A coarser map. Default 64x40. |
 | `--print` | Also print every gaze point to stdout as a JSON line: `{"t", "x", "y", "on_screen"}`, t in Unix ms (the API's clock), x and y in screen points. |
 | `--check [SECONDS]` | Test your key and the connection with a synthetic screen and pointer, then exit. Needs no permissions and works on any OS. |
@@ -93,7 +94,7 @@ from gazelive.stream import GazeStream
 stream = GazeStream(api_key, screen=(1440, 900)).start()
 stream.on_gaze = lambda g: print(g.x, g.y, g.on_screen)   # called for every map, on the stream's thread
 
-stream.picture(jpeg_bytes)      # whenever the screen changes; it sends at most one a second, the newest
+stream.picture(jpeg_bytes)      # whenever the screen changes; it sends the newest, at most 3 a second by default
 stream.move(640, 300)           # pointer position, in the units of `screen`
 stream.down(640, 300); stream.up(640, 300)
 stream.scroll(1200)             # scroll position, growing as the page goes down
@@ -103,12 +104,16 @@ stream.gaze.map                 # [40, 64] chance the gaze is in each cell; sums
 stream.close()                  # ends the stream, so it stops counting toward your limits
 ```
 
-The wire protocol is in the [API reference](https://app.paradigmmachines.ai/docs/gaze-api), under Real time.
+Set `frame_rate` on `GazeStream` to change the upload cap. This is separate from `rate`, which requests the number of maps
+per second. The API reads roughly one new picture a second when the screen keeps changing; sending more often gives it
+a newer picture to work with, not more picture encodes. The wire protocol is in the
+[API reference](https://app.paradigmmachines.ai/docs/gaze-api), under Real time.
 
 ## What leaves your Mac
 
-- Pictures of your main display, 1024x640 JPEG, only when something on it changed and at most one a second. Gaze
-  Live's own heatmap is left out of them. Anything else on screen is in them: press Stop before showing something
+- Pictures of your main display, 1024x640 JPEG, when something on it changes, at most three a second by default.
+  The last picture is resent if there has been no picture or input for 45 seconds to keep the stream open. Gaze Live's
+  own heatmap is left out of the pictures. Anything else on screen is in them: press Stop before showing something
   you'd rather not send.
 - Pointer positions, button presses and releases, scroll positions, and that a key was pressed. Never which key.
 
